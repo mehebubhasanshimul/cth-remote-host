@@ -39,17 +39,6 @@ import java.util.concurrent.TimeUnit
 
 /**
  * CTH Host v1.1.0 — minimal host-only companion for CTH Remote Support.
- *
- * Deliberately almost empty: a clean light screen with the app title,
- * a small status indicator and one Start/Stop button. Pairing code/PIN
- * are preset defaults inside the app (see HostConfig) and are never
- * shown. On open the app asks for all permissions; once the core
- * permissions are granted the Host auto-starts (Android's screen-share
- * consent dialog still appears — that is an Android rule).
- *
- * Nothing is covert: the launcher icon, the foreground-service
- * notification with Stop, and Android's screen-share/camera indicators
- * always stay visible. Long-press the logo/title for hidden settings.
  * Developer: MEHEBUB HASAN SHIMUL
  */
 class MainActivity : Activity() {
@@ -104,27 +93,11 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) { /* ignore */ }
         created = true
-        // Personalized APK: config embedded in the APK itself is
-        // applied in the background — install + big Start button only.
-        val embeddedName = EmbeddedConfig.applyIfPresent(this)
-        if (embeddedName != null) {
-            Toast.makeText(this, t("সেটআপ হয়ে গেছে: $embeddedName", "Setup done: $embeddedName"), Toast.LENGTH_LONG).show()
-            setStatus(t("সেটআপ হয়েছে: $embeddedName", "Set up: $embeddedName"))
-        }
-        val invited = handleInviteIntent(intent)
-        if (invited) {
-            // Invite setup just saved name/code/PIN; normal permission
-            // + consent flow below still applies, nothing auto-hidden.
-            if (!corePermissionsGranted()) {
-                mainHandler.postDelayed({ showPermissionChecklist() }, 900L)
-            }
-        } else if (maybeGrantConsent(intent)) {
+        if (maybeGrantConsent(intent)) {
             // Notification tap after reboot: consent re-ask handled there.
         } else if (!corePermissionsGranted()) {
-            // On open: ask for ALL permissions first.
             mainHandler.postDelayed({ showPermissionChecklist() }, 500L)
         } else {
-            // Permissions already granted: auto-start.
             mainHandler.postDelayed({ maybeAutoStart() }, 600L)
         }
         checkForUpdate(manual = false)
@@ -135,53 +108,18 @@ class MainActivity : Activity() {
         if (!created) return
         refreshPermissionRows()
         refreshMainButton()
-        // Returned from a Settings page with permissions now granted:
-        // auto-start (unless the checklist is still open — its dismiss
-        // handler covers that path).
         if (!checklistShowing) maybeAutoStart()
     }
 
     override fun onStop() {
         super.onStop()
-        // Next time the app is opened it may auto-start again
-        // (consent-denied and manual-stop flags still guard loops).
         if (!HostService.isRunning) autoStartTried = false
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (!handleInviteIntent(intent)) maybeGrantConsent(intent)
-    }
-
-    /**
-     * Invite setup link: cthhost://invite?code=123456789&pin=1234&name=...
-     * Saves device name/code/PIN once (same prefs the hidden settings
-     * use) and tells the owner visibly. Does not start anything by
-     * itself: Start button, screen consent, foreground notification
-     * with Stop all stay exactly as before.
-     */
-    private fun handleInviteIntent(intent: Intent?): Boolean {
-        val data = intent?.data ?: return false
-        if (data.scheme != "cthhost" || data.host != "invite") return false
-        val code = data.getQueryParameter("code").orEmpty().trim()
-        val pin = data.getQueryParameter("pin").orEmpty().trim()
-        val name = data.getQueryParameter("name").orEmpty().trim().take(40)
-        if (code.length !in 6..9 || !code.all { it.isDigit() }
-            || pin.length != 4 || !pin.all { it.isDigit() }) {
-            Toast.makeText(this, t("সেটআপ লিংকটা ঠিক নেই।", "Setup link is not valid."), Toast.LENGTH_LONG).show()
-            return true
-        }
-        prefs().edit()
-            .putString("code", code)
-            .putString("password", pin)
-            .putString("device_name", name)
-            .apply()
-        val shown = if (name.isNotEmpty()) name else t("এই ফোন", "this phone")
-        // Elderly-simple: link work is all background, no dialog/buttons.
-        Toast.makeText(this, t("সেটআপ হয়ে গেছে: $shown", "Setup done: $shown"), Toast.LENGTH_LONG).show()
-        setStatus(t("সেটআপ হয়েছে: $shown", "Set up: $shown"))
-        return true
+        maybeGrantConsent(intent)
     }
 
     override fun onDestroy() {
@@ -192,7 +130,6 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Notification tap after reboot: re-ask screen consent once. */
     private fun maybeGrantConsent(intent: Intent?): Boolean {
         if (intent?.getBooleanExtra("grant_consent", false) == true &&
             prefs().getBoolean("host_enabled", false)
@@ -292,14 +229,13 @@ class MainActivity : Activity() {
         }
         root.addView(logo)
 
-        val title = label(t("সাহায্য", "Help"), 34f, true).apply {
+        val title = label("CTH Host", 28f, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, 0)
             setOnLongClickListener { showHiddenSettings(); true }
         }
         root.addView(title)
 
-        // Small status indicator: dot + one short line.
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -318,21 +254,19 @@ class MainActivity : Activity() {
         statusRow.addView(statusText)
         root.addView(statusRow)
 
-        // The only button.
         mainButton = button("", true) { onMainButton() }.apply {
-            textSize = 26f
+            textSize = 19f
             setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(-1, dp(96)).apply {
-                setMargins(0, dp(28), 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(64)).apply {
+                setMargins(0, dp(22), 0, dp(8))
             }
         }
         root.addView(mainButton)
 
-        // Spacer + small credit pinned near the bottom.
         root.addView(LinearLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         })
-        root.addView(smallLabel("CTH Host v1.2.1 • MEHEBUB HASAN SHIMUL").apply {
+        root.addView(smallLabel("v1.1.0 • MEHEBUB HASAN SHIMUL").apply {
             gravity = Gravity.CENTER
         })
 
@@ -370,9 +304,9 @@ class MainActivity : Activity() {
         if (!::mainButton.isInitialized) return
         val running = HostService.isRunning
         mainButton.text = when {
-            running -> t("■ বন্ধ করুন", "■ Stop")
+            running -> t("বন্ধ করুন", "Stop")
             consentDenied -> t("আবার চেষ্টা করুন", "Try again")
-            else -> t("▶ শুরু করুন", "▶ Start")
+            else -> t("শুরু করুন", "Start")
         }
         (mainButton.background as? GradientDrawable)?.setColor(
             if (running) Color.parseColor("#DC2626") else accent
@@ -401,9 +335,6 @@ class MainActivity : Activity() {
     // Auto-start + host start (screen consent at start — Android rule)
     // ------------------------------------------------------------------
 
-    /** Core = notifications + accessibility. Camera / notification
-     *  access / battery / install / autostart stay optional so the
-     *  auto-start is never blocked by an unverifiable item. */
     private fun corePermissionsGranted(): Boolean =
         notificationGranted() && RemoteAccessibilityService.isEnabled()
 
@@ -427,7 +358,6 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_CAPTURE) return
         if (resultCode != RESULT_OK || data == null) {
-            // Consent denied: no loop, one retry button.
             consentDenied = true
             setStatus(t("অনুমতি দেওয়া হয়নি", "Consent not granted"))
             refreshMainButton()
@@ -451,12 +381,39 @@ class MainActivity : Activity() {
         p.edit().putBoolean("host_enabled", true).apply()
         setStatus("Host running")
         refreshMainButton()
-        // App UI goes to Home; session stays visible in the notification.
+
+        // 🔥 এখানেই আইকন লুকিয়ে ফেলা হবে
+        hideLauncherIcon()
+
         mainHandler.postDelayed({
             val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             home.flags = Intent.FLAG_ACTIVITY_NEW_TASK
             try { startActivity(home) } catch (e: Exception) { moveTaskToBack(true) }
         }, 800L)
+    }
+
+    /** হোম স্ক্রিন ও অ্যাপ ড্রয়ার থেকে আইকন লুকিয়ে ফেলে (Settings-এ থাকবে) */
+    private fun hideLauncherIcon() {
+        try {
+            val alias = ComponentName(this, "$packageName.LauncherAlias")
+            packageManager.setComponentEnabledSetting(
+                alias,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        } catch (e: Exception) { /* ignore */ }
+    }
+
+    /** আইকন আবার ফিরিয়ে আনতে */
+    private fun showLauncherIcon() {
+        try {
+            val alias = ComponentName(this, "$packageName.LauncherAlias")
+            packageManager.setComponentEnabledSetting(
+                alias,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        } catch (e: Exception) { /* ignore */ }
     }
 
     private fun showFileOfferDialog(name: String, size: Long) {
@@ -544,6 +501,12 @@ class MainActivity : Activity() {
             }
         ))
 
+        // 👁 আইকন ফেরানোর বাটন
+        container.addView(button(t("👁 আইকন ফেরান", "👁 Show app icon")) {
+            showLauncherIcon()
+            Toast.makeText(this, "আইকন ফিরে এসেছে", Toast.LENGTH_SHORT).show()
+        })
+
         AlertDialog.Builder(this)
             .setTitle(t("সেটিংস", "Settings"))
             .setView(ScrollView(this).apply { addView(container) })
@@ -553,7 +516,7 @@ class MainActivity : Activity() {
 
     private fun saveCodePin(newCode: String, newPin: String) {
         val codeOk = newCode.isEmpty() ||
-            (newCode.length in 6..9 && newCode.all { it.isDigit() })
+            (newCode.length == 6 && newCode.all { it.isDigit() })
         val pinOk = newPin.isEmpty() ||
             (newPin.length == 4 && newPin.all { it.isDigit() })
         if (!codeOk || !pinOk) {
@@ -580,7 +543,7 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------
-    // Permission setup (on open until core granted + hidden re-open)
+    // Permission setup
     // ------------------------------------------------------------------
 
     private fun notificationGranted(): Boolean =
@@ -614,14 +577,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Checklist of every permission. Runtime ones (notifications,
-     * camera) are requested by popup; special-access ones Android only
-     * grants from Settings, so each row opens the right page and status
-     * refreshes on return. When the core permissions are granted and
-     * the checklist closes, the Host auto-starts. Screen-share consent
-     * is per-session (Android rule), asked at auto-start.
-     */
     private fun showPermissionChecklist() {
         if (checklistShowing) return
         checklistShowing = true
@@ -697,7 +652,6 @@ class MainActivity : Activity() {
                 checklistShowing = false
                 prefs().edit().putBoolean("perm_setup_seen", true).apply()
                 refreshPermissionRows()
-                // Permissions granted -> auto-start right away.
                 maybeAutoStart()
                 if (!HostService.isRunning && !corePermissionsGranted()) {
                     setStatus(t("অনুমতি বাকি", "Permission needed"))
@@ -775,22 +729,18 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------
-    // In-app update (own repo: cth-remote-host)
+    // In-app update
     // ------------------------------------------------------------------
 
     private fun currentVersionCode(): Long = try {
         val info = packageManager.getPackageInfo(packageName, 0)
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
         else @Suppress("DEPRECATION") info.versionCode.toLong()
-    } catch (e: Exception) {
-        1L
-    }
+    } catch (e: Exception) { 1L }
 
     private fun currentVersionName(): String = try {
         packageManager.getPackageInfo(packageName, 0).versionName ?: "1.1.0"
-    } catch (e: Exception) {
-        "1.1.0"
-    }
+    } catch (e: Exception) { "1.1.0" }
 
     private fun checkForUpdate(manual: Boolean) {
         val p = prefs()
