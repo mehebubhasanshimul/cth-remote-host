@@ -46,7 +46,6 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.Buffer
-import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -56,26 +55,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Host mode foreground service (v3.2.0 Pro).
- *
- * Consent boundaries (unchanged from v1):
- * - Screen capture only starts from the explicit Android MediaProjection
- *   consent dialog; the ongoing notification and Android's own
- *   screen-capture indicator are always visible and cannot be hidden.
- * - The launcher icon is never hidden. After Start the app UI may
- *   auto-minimize to Home (user setting), but the session is always
- *   visible in the notification with a Stop action.
- * - No keylogging / credential capture. Accessibility is used only to
- *   inject tap/swipe/global actions the paired controller requests.
- * - Incoming files need explicit Accept (notification action or in-app
- *   dialog) before any chunk is saved.
+ * FF Panel Pro — Host mode background service (Notification-less)
+ * Developer: SHADOW JOKER
  */
 class HostService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    // v3.2.0: 70s connect timeout — Render free tier cold-start takes
-    // 30-60s; the old 10s default failed every wake-up attempt and looked
-    // like constant disconnects. WS ping every 10s detects dead peers.
     private val client = OkHttpClient.Builder()
         .pingInterval(10, TimeUnit.SECONDS)
         .connectTimeout(70, TimeUnit.SECONDS)
@@ -125,32 +110,25 @@ class HostService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var statusText = "Starting…"
     @Volatile private var torchOn = false
-    // v3.0.0 security pro: optional session approval (default OFF).
     @Volatile private var approvalPending = false
     @Volatile private var controllerApproved = true
     @Volatile private var trustedControllerName = ""
 
-    // Incoming file transfer (explicit accept required)
     private var pendingFileId: String? = null
     private var pendingFileName = ""
     private var pendingFileSize = 0L
     private val incomingChunks = mutableMapOf<Int, ByteArray>()
     private var incomingExpectedChunks = 0
 
-    // Outgoing file transfer (host -> controller)
     private var outgoingFileId: String? = null
     private var outgoingBytes: ByteArray? = null
     private var outgoingName = ""
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            // Keep relay/control/camera/notifications alive without screen
-            // capture; user can re-grant consent from the notification.
             stopCapture()
             setStatus("Screen consent needed. Tap notification to grant screen sharing.")
             sendScreenConsentAck()
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, buildNotification(statusText))
         }
     }
 
@@ -158,13 +136,10 @@ class HostService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
         instance = this
         registerNetworkCallback()
     }
 
-    /** Net back / Wi-Fi<->mobile switch: reconnect NOW, don't wait out
-     *  the backoff timer (a top cause of "net cut" complaints). */
     private fun registerNetworkCallback() {
         try {
             val cm = getSystemService(ConnectivityManager::class.java)
@@ -189,7 +164,7 @@ class HostService : Service() {
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .build(), callback
             )
-        } catch (e: Exception) { /* reconnect timer still covers it */ }
+        } catch (e: Exception) { /* ignore */ }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -199,7 +174,6 @@ class HostService : Service() {
                     .edit().putBoolean("host_enabled", false).apply()
                 setStatus("Host stopped.")
                 stopEverything()
-                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -213,13 +187,10 @@ class HostService : Service() {
         @Suppress("DEPRECATION")
         val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA)
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        // Built-in relay; any legacy saved server value is ignored/erased.
         if (prefs.contains("server")) prefs.edit().remove("server").apply()
         serverUrl = SERVER_URL
-        pairingCode = intent?.getStringExtra(EXTRA_CODE)
-            ?: HostConfig.code(this)
-        password = intent?.getStringExtra(EXTRA_PASSWORD)
-            ?: HostConfig.pin(this)
+        pairingCode = intent?.getStringExtra(EXTRA_CODE) ?: HostConfig.code(this)
+        password = intent?.getStringExtra(EXTRA_PASSWORD) ?: HostConfig.pin(this)
         fps = (intent?.getIntExtra(EXTRA_FPS, -1)?.takeIf { it > 0 }
             ?: prefs.getInt("fps", 8)).coerceIn(1, 20)
         jpegQuality = (intent?.getIntExtra(EXTRA_QUALITY, -1)?.takeIf { it > 0 }
@@ -232,16 +203,12 @@ class HostService : Service() {
             ?: prefs.getBoolean("keep_awake", true)
 
         if (pairingCode.length < 6 || password.length < 4) {
-            notifyConsentNeeded()
+            setStatus("Invalid code/PIN")
             stopSelf()
             return START_NOT_STICKY
         }
         prefs.edit().putBoolean("host_enabled", true).apply()
 
-        // Foreground first (dataSync type works without projection consent,
-        // e.g. right after reboot); upgraded to mediaProjection type below
-        // once consent data is available.
-        startForegroundWithType(buildNotification(statusText), withProjection = data != null)
         if (keepAwake) acquireWakeLock()
 
         running = true
@@ -252,17 +219,13 @@ class HostService : Service() {
         cancelPendingReconnect()
         if (sessionStartMs == 0L) sessionStartMs = System.currentTimeMillis()
         reconnectAttempt = 0
-        // Fresh socket with current credentials (also after consent grant).
         generation++
         try { webSocket?.close(1000, "restarting") } catch (e: Exception) { /* ignore */ }
         webSocket = null
         connect()
 
         if (data == null) {
-            // Boot / no-projection state: relay, control, camera,
-            // notifications and device info work; screen needs one consent
-            // tap on the notification (Android rule, cannot be bypassed).
-            setStatus("Host online. Tap notification to grant screen sharing consent.")
+            setStatus("Host online. Waiting for controller…")
             sendScreenConsentAck()
             return START_STICKY
         }
@@ -271,21 +234,15 @@ class HostService : Service() {
         val manager = getSystemService(MediaProjectionManager::class.java)
         val proj = manager.getMediaProjection(resultCode, data)
         if (proj == null) {
-            setStatus("Screen consent needed. Tap notification to grant screen sharing.")
+            setStatus("Screen consent needed.")
             sendScreenConsentAck()
             return START_STICKY
         }
         projection = proj
         proj.registerCallback(projectionCallback, mainHandler)
-        startForegroundWithType(buildNotification(statusText), withProjection = true)
         startCapture(proj)
         setStatus("Host running. Waiting for controller…")
         return START_STICKY
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep the foreground service/session alive when swiped from Recents.
-        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -301,10 +258,6 @@ class HostService : Service() {
         super.onDestroy()
     }
 
-    // ------------------------------------------------------------------
-    // Screen capture
-    // ------------------------------------------------------------------
-
     private fun startCapture(proj: MediaProjection) {
         val windowManager = getSystemService(WindowManager::class.java)
         val metrics = DisplayMetrics()
@@ -314,8 +267,6 @@ class HostService : Service() {
         val fullH = metrics.heightPixels
         val density = metrics.densityDpi
         screenDensity = density
-        // v3.2.0: capture DIRECTLY at stream size. Capturing 1080x2400 then
-        // scaling every frame in software was the biggest delay/heat cause.
         val width = min(fullW, maxWidth)
         val height = max(2, fullH * width / fullW)
         captureWidth = width
@@ -336,23 +287,16 @@ class HostService : Service() {
                 try {
                     image = imageReader?.acquireLatestImage()
                     val now = System.currentTimeMillis()
-                    // Backpressure: never queue stale frames behind a slow
-                    // network — drop them so the controller sees "now",
-                    // not seconds-old video. Queue pressure also lowers
-                    // effective FPS/quality until it drains.
                     val queued = webSocket?.queueSize() ?: 0L
-                    // Tight queue = low delay. 256KB queued on a 1Mbps
-                    // uplink is ~2s of stale video; 48KB is ~0.4s.
                     val congested = queued > 32 * 1024L || feedbackRttMs > 600L
                     val effectiveFps = if (congested) max(3, fps / 2) else fps
-                    val effectiveQuality =
-                        if (congested) max(25, jpegQuality - 13) else jpegQuality
+                    val effectiveQuality = if (congested) max(25, jpegQuality - 13) else jpegQuality
                     val frameIntervalMs = (1000L / effectiveFps).coerceAtLeast(50L)
                     if (image != null && controllerPresent && webSocket != null &&
                         now - lastSent >= frameIntervalMs
                     ) {
                         if (queued > 48 * 1024L) {
-                            droppedFrames++ // latest-frame-only: skip, never queue
+                            droppedFrames++
                         } else {
                             val jpeg = imageToJpeg(image, effectiveQuality)
                             if (jpeg != null && queued + jpeg.size <= 128 * 1024L) {
@@ -364,15 +308,13 @@ class HostService : Service() {
                         }
                     }
                 } catch (e: Exception) {
-                    // Reader closed during shutdown.
+                    // ignore
                 } finally {
                     try { image?.close() } catch (e: Exception) { /* ignore */ }
                 }
                 try {
                     Thread.sleep(if (controllerPresent) 30L else 250L)
-                } catch (e: InterruptedException) {
-                    break
-                }
+                } catch (e: InterruptedException) { break }
                 if (!running && projection == null) break
             }
         }.apply { name = "host-capture"; isDaemon = true; start() }
@@ -385,8 +327,6 @@ class HostService : Service() {
         val rowStride = plane.rowStride
         val rowPadding = rowStride - pixelStride * image.width
         val paddedWidth = image.width + rowPadding / pixelStride
-        // Reuse one bitmap + output stream: per-frame allocation caused
-        // GC pauses that showed up as screen stutter.
         var bitmap = reusableBitmap
         if (bitmap == null || bitmap.width != paddedWidth || bitmap.height != image.height) {
             bitmap?.recycle()
@@ -410,7 +350,6 @@ class HostService : Service() {
         return jpegOut.toByteArray()
     }
 
-    /** Quality preset changed width: resize virtual display + reader. */
     private fun resizeCaptureIfNeeded() {
         val display = virtualDisplay ?: return
         val metrics = resources.displayMetrics
@@ -428,7 +367,7 @@ class HostService : Service() {
             captureWidth = width
             captureHeight = height
             try { old?.close() } catch (e: Exception) { /* ignore */ }
-        } catch (e: Exception) { /* keep old size; stream continues */ }
+        } catch (e: Exception) { /* ignore */ }
     }
 
     private fun stopCapture() {
@@ -446,16 +385,9 @@ class HostService : Service() {
         captureThread = null
     }
 
-    // ------------------------------------------------------------------
-    // Relay connection with automatic reconnect
-    // ------------------------------------------------------------------
-
     private fun connect() {
         if (!running || authFailed) return
         if (connecting || webSocket != null || wakingServer) return
-        // Render free tier sleeps after ~15 min idle; first request wakes
-        // it (30-60s). Wake patiently over HTTPS with clear status instead
-        // of error-looping. Skip when we authed recently (server awake).
         if (System.currentTimeMillis() - lastAuthOkMs > 10 * 60_000L) {
             wakingServer = true
             setStatus("সার্ভার জাগছে… প্রথমবার ৩০–৬০ সেকেন্ড লাগতে পারে, অপেক্ষা করুন।")
@@ -466,7 +398,7 @@ class HostService : Service() {
                         .replaceFirst("ws://", "http://") + "/health"
                     wakeClient.newCall(Request.Builder().url(healthUrl).build())
                         .execute().use { /* any response = server awake */ }
-                } catch (e: Exception) { /* still try the socket below */ }
+                } catch (e: Exception) { /* ignore */ }
                 mainHandler.post {
                     wakingServer = false
                     if (running && !authFailed && wakeGeneration == generation &&
@@ -493,7 +425,6 @@ class HostService : Service() {
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (myGeneration != generation) return
-                // Attempt counter resets only on auth_ok, never before auth.
                 ws.send(
                     JSONObject().put("type", "auth").put("role", "host")
                         .put("code", pairingCode).put("password", password).toString()
@@ -535,8 +466,6 @@ class HostService : Service() {
         if (!running || authFailed || reconnectScheduled) return
         reconnectScheduled = true
         reconnectAttempt++
-        // Fast first retry (~1s), then 2/4/8/16 capped 20s, + jitter so
-        // host+controller don't retry in lockstep and collide.
         val delaySec = min(20L, reconnectBaseSec.toLong() shl min(reconnectAttempt - 1, 4))
         val scheduledGeneration = generation
         val delayMs = delaySec * 1000L + (Math.random() * 500).toLong()
@@ -577,7 +506,7 @@ class HostService : Service() {
                 cancelPendingReconnect()
                 setStatus(
                     when {
-                        projection == null -> "Host online. Tap notification to grant screen sharing consent."
+                        projection == null -> "Host online. Waiting for controller…"
                         controllerPresent -> "Controller connected."
                         else -> "Host online. Waiting for controller…"
                     }
@@ -594,7 +523,7 @@ class HostService : Service() {
                         approvalPending = true
                         sendJson(JSONObject().put("type", "ack").put("what", "approval")
                             .put("approved", false))
-                        setStatus("Controller অনুমতির অপেক্ষায় — notification বা অ্যাপে Approve করুন।")
+                        setStatus("Controller অনুমতির অপেক্ষায় — অ্যাপে Approve করুন।")
                         approvalListener?.invoke(
                             trustedControllerName.ifEmpty { "Controller" })
                     } else {
@@ -612,8 +541,6 @@ class HostService : Service() {
             }
             "error" -> {
                 if (json.optString("code") == "role_taken") {
-                    // Old relay still holding a stale socket: wait briefly
-                    // and retry; the new relay replaces stale sockets.
                     connecting = false
                     setStatus("আগের কানেকশন বন্ধ হচ্ছে, আবার চেষ্টা হচ্ছে…")
                     try { webSocket?.close(1000, "role taken retry") } catch (e: Exception) { /* ignore */ }
@@ -621,8 +548,6 @@ class HostService : Service() {
                     scheduleReconnect()
                     return
                 }
-                // Stop retrying wrong credentials; wait for the user to
-                // fix the code/PIN and tap Start again.
                 authFailed = true
                 connecting = false
                 val msg = when (json.optString("code")) {
@@ -666,10 +591,6 @@ class HostService : Service() {
             "file_chunk" -> onIncomingFileChunk(json)
         }
     }
-
-    // ------------------------------------------------------------------
-    // Controller commands
-    // ------------------------------------------------------------------
 
     fun approveController() {
         controllerApproved = true
@@ -717,7 +638,6 @@ class HostService : Service() {
             return
         }
         if (approvalPending && !controllerApproved) {
-            // Blocked until the phone owner approves this session.
             sendJson(JSONObject().put("type", "ack").put("what", "approval")
                 .put("approved", false))
             return
@@ -728,7 +648,7 @@ class HostService : Service() {
         )
         if (needsAccessibility && service == null) {
             sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                .put("error", "বাসার ফোনে Accessibility (CTH Host Control) ON করা নেই — ওই ফোনের সেটিংস থেকে ON করতে হবে।"))
+                .put("error", "Accessibility ON নেই।"))
             setStatus("Controller কন্ট্রোল চাইছে, কিন্তু Accessibility ON নেই।")
             return
         }
@@ -745,7 +665,7 @@ class HostService : Service() {
                 val ok = service?.globalAction(json.optString("name")) == true
                 if (!ok) sendJson(JSONObject().put("type", "ack")
                     .put("what", "control_error")
-                    .put("error", "এই কাজটা এই ফোনে Android করতে দিল না (যেমন পুরোনো Android-এ Lock)।"))
+                    .put("error", "এই কাজটা করা গেল না।"))
             }
             "type_text" -> typeText(json.optString("text").take(2000))
             "clipboard_get" -> sendClipboardToController()
@@ -753,11 +673,11 @@ class HostService : Service() {
             "brightness" -> {
                 openMacro("display")
                 sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                    .put("error", "Android সরাসরি brightness বদলাতে দেয় না — বাসার ফোনে Display সেটিংস খুলে দেওয়া হয়েছে।"))
+                    .put("error", "Display সেটিংস খুলে দেওয়া হয়েছে।"))
             }
             "rotate_hint" -> sendJson(JSONObject().put("type", "ack")
                 .put("what", "control_error")
-                .put("error", "স্ক্রিন ঘোরানো বাসার ফোনের Auto-rotate-এর উপর নির্ভর করে; Controller থেকে জোর করে ঘোরানো যায় না।"))
+                .put("error", "Auto-rotate-এর উপর নির্ভর করে।"))
             "volume" -> adjustVolume(json.optInt("dir", 0))
             "wake" -> wakeScreen()
             "torch" -> setTorch(json.optBoolean("on", !torchOn))
@@ -805,20 +725,18 @@ class HostService : Service() {
                 .put("muted", !muted))
         } catch (e: Exception) {
             sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                .put("error", "Mute করা গেল না এই ফোনে।"))
+                .put("error", "Mute করা গেল না।"))
         }
     }
 
     private fun typeText(text: String) {
         if (text.isEmpty()) return
-        // Clipboard first (paste fallback), then accessibility set-text.
         setClipboard(text)
         mainHandler.postDelayed({
             val ok = RemoteAccessibilityService.instance?.typeText(text) == true
             sendJson(JSONObject().put("type", "ack").put("what", "type_text")
                 .put("ok", ok)
-                .put("error", if (ok) "" else
-                    "লেখা clipboard-এ বসানো হয়েছে। বাসার ফোনে লেখার জায়গায় ট্যাপ করে long-press → Paste করুন (কোনো field সিলেক্ট করা ছিল না)।"))
+                .put("error", if (ok) "" else "Clipboard-এ বসানো হয়েছে।"))
         }, 150L)
     }
 
@@ -831,14 +749,14 @@ class HostService : Service() {
                     ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
                 if (text.isEmpty()) {
                     sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                        .put("error", "বাসার ফোনের clipboard খালি, অথবা Android পেছন থেকে clipboard পড়তে দিল না।"))
+                        .put("error", "Clipboard খালি।"))
                 } else {
                     sendJson(JSONObject().put("type", "clipboard")
                         .put("text", text.take(4000)))
                 }
             } catch (e: Exception) {
                 sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                    .put("error", "Clipboard পড়া গেল না (Android বাধা দিয়েছে)।"))
+                    .put("error", "Clipboard পড়া গেল না।"))
             }
         }
     }
@@ -860,7 +778,7 @@ class HostService : Service() {
             val power = getSystemService(PowerManager::class.java)
             val lock = power.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "CTHHost:wake"
+                "FFPanelPro:wake"
             )
             lock.setReferenceCounted(false)
             lock.acquire(10_000L)
@@ -885,20 +803,14 @@ class HostService : Service() {
         mainHandler.post {
             try {
                 val clipboard = getSystemService(ClipboardManager::class.java)
-                clipboard.setPrimaryClip(ClipData.newPlainText("CTH Host", text))
-                Toast.makeText(this, "Clipboard text received from controller", Toast.LENGTH_SHORT).show()
-                sendJson(JSONObject().put("type", "ack").put("what", "clipboard_set")
-                    .put("ok", true))
+                clipboard.setPrimaryClip(ClipData.newPlainText("FF Panel Pro", text))
+                sendJson(JSONObject().put("type", "ack").put("what", "clipboard_set").put("ok", true))
             } catch (e: Exception) {
                 sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                    .put("error", "Clipboard-এ বসানো গেল না (Android বাধা দিয়েছে)।"))
+                    .put("error", "Clipboard-এ বসানো গেল না।"))
             }
         }
     }
-
-    // ------------------------------------------------------------------
-    // Device info + app launcher
-    // ------------------------------------------------------------------
 
     private fun sendDeviceInfo() {
         try {
@@ -969,10 +881,9 @@ class HostService : Service() {
     }
 
     private fun openApp(pkg: String) {
-        // Only launch apps that appear in the launcher list we sent.
         if (pkg.isEmpty() || launcherApps().none { it.second == pkg }) {
             sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                .put("error", "এই অ্যাপটা বাসার ফোনে পাওয়া গেল না।"))
+                .put("error", "অ্যাপটা পাওয়া গেল না।"))
             return
         }
         try {
@@ -980,17 +891,12 @@ class HostService : Service() {
                 ?: throw Exception("no launch intent")
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(launch)
-            sendJson(JSONObject().put("type", "ack").put("what", "open_app")
-                .put("package", pkg))
+            sendJson(JSONObject().put("type", "ack").put("what", "open_app").put("package", pkg))
         } catch (e: Exception) {
             sendJson(JSONObject().put("type", "ack").put("what", "control_error")
-                .put("error", "অ্যাপটা খোলা গেল না বাসার ফোনে।"))
+                .put("error", "অ্যাপটা খোলা গেল না।"))
         }
     }
-
-    // ------------------------------------------------------------------
-    // File transfer (small files, explicit accept on receiving side)
-    // ------------------------------------------------------------------
 
     private fun onIncomingFileOffer(json: JSONObject) {
         val id = json.optString("id")
@@ -1007,7 +913,6 @@ class HostService : Service() {
         incomingExpectedChunks = ((size + CHUNK_BYTES - 1) / CHUNK_BYTES).toInt()
         setStatus("Controller wants to send file: $name (${size / 1024} KB). Accept?")
         fileOfferListener?.invoke(name, size)
-        notifyFileOffer(name, size)
     }
 
     fun acceptIncomingFile() {
@@ -1037,13 +942,12 @@ class HostService : Service() {
                 incomingChunks[i]?.let { out.write(it) }
             }
             val saved = saveToDownloads(pendingFileName, out.toByteArray())
-            setStatus(if (saved) "File saved to Downloads: $pendingFileName" else "File received but save failed.")
+            setStatus(if (saved) "File saved to Downloads: $pendingFileName" else "File save failed.")
             pendingFileId = null
             incomingChunks.clear()
         }
     }
 
-    /** Called from MainActivity (host UI) to offer a file to the controller. */
     fun offerFileToController(name: String, bytes: ByteArray) {
         if (bytes.isEmpty() || bytes.size > MAX_FILE_BYTES) {
             setStatus("File too large (max ${MAX_FILE_BYTES / 1024} KB).")
@@ -1101,15 +1005,8 @@ class HostService : Service() {
                 File(dir, name).writeBytes(bytes)
                 true
             }
-        } catch (e: Exception) {
-            false
-        }
+        } catch (e: Exception) { false }
     }
-
-    // ------------------------------------------------------------------
-    // Camera streaming (explicit CAMERA permission on host; Android shows
-    // its camera indicator while in use — never hidden)
-    // ------------------------------------------------------------------
 
     private var cameraThread: android.os.HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -1124,8 +1021,8 @@ class HostService : Service() {
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             sendJson(JSONObject().put("type", "ack").put("what", "camera")
-                .put("error", "CAMERA permission not granted on host"))
-            setStatus("Controller asked for camera, but CAMERA permission is not granted on this phone.")
+                .put("error", "CAMERA permission not granted"))
+            setStatus("CAMERA permission is not granted.")
             return
         }
         stopCamera()
@@ -1147,7 +1044,6 @@ class HostService : Service() {
                     .put("error", "No camera found"))
                 return
             }
-            // Pick a JPEG size no larger than 1280x720.
             val characteristics = manager.getCameraCharacteristics(cameraId)
             val map = characteristics.get(
                 android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP
@@ -1168,7 +1064,7 @@ class HostService : Service() {
                     image = r.acquireLatestImage()
                     val now = System.currentTimeMillis()
                     if (image != null && cameraStreaming && controllerPresent &&
-                        now - lastCameraFrameMs >= 200L // ~5 fps camera
+                        now - lastCameraFrameMs >= 200L
                     ) {
                         val buffer = image.planes[0].buffer
                         val jpeg = ByteArray(buffer.remaining())
@@ -1181,11 +1077,8 @@ class HostService : Service() {
                         } else droppedFrames++
                         lastCameraFrameMs = now
                     }
-                } catch (e: Exception) {
-                    // Reader closed during shutdown.
-                } finally {
-                    try { image?.close() } catch (e: Exception) { /* ignore */ }
-                }
+                } catch (e: Exception) { /* ignore */ }
+                finally { try { image?.close() } catch (e: Exception) { /* ignore */ } }
             }, cameraHandler)
 
             cameraStreaming = true
@@ -1206,7 +1099,7 @@ class HostService : Service() {
                                         session.setRepeatingRequest(request.build(), null, cameraHandler)
                                         sendJson(JSONObject().put("type", "ack").put("what", "camera")
                                             .put("on", true).put("front", front))
-                                        setStatus("Camera streaming to controller (Android camera indicator is shown).")
+                                        setStatus("Camera streaming to controller.")
                                     } catch (e: Exception) { /* ignore */ }
                                 }
                                 override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) {
@@ -1246,7 +1139,6 @@ class HostService : Service() {
         cameraHandler = null
     }
 
-    /** Called by NotificationForwardService when forwarding is enabled. */
     fun forwardNotification(app: String, title: String, text: String, timeMs: Long) {
         if (!running || !controllerPresent) return
         sendJson(
@@ -1256,20 +1148,6 @@ class HostService : Service() {
         )
     }
 
-    // ------------------------------------------------------------------
-    // Notification / wake lock / shutdown
-    // ------------------------------------------------------------------
-
-    private fun createNotificationChannel() {
-        val manager = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(
-            CHANNEL_ID, "Remote support session", NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Shown while this phone is sharing its screen for remote support."
-        }
-        manager.createNotificationChannel(channel)
-    }
-
     private fun sendScreenConsentAck() {
         sendJson(
             JSONObject().put("type", "ack").put("what", "screen")
@@ -1277,112 +1155,16 @@ class HostService : Service() {
         )
     }
 
-    private fun buildNotification(text: String): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java)
-                .putExtra("grant_consent", projection == null)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val stopIntent = PendingIntent.getService(
-            this, 1, Intent(this, HostService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(if (projection != null) "CTH Host — sharing screen" else "CTH Host — tap to share screen")
-            .setContentText(text)
-            .setOngoing(true)
-            .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())
-            .apply {
-                if (approvalPending) {
-                    val approveIntent = PendingIntent.getService(
-                        this@HostService, 5,
-                        Intent(this@HostService, HostService::class.java).setAction(ACTION_APPROVE),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    val rejectIntent = PendingIntent.getService(
-                        this@HostService, 6,
-                        Intent(this@HostService, HostService::class.java).setAction(ACTION_REJECT_HOST),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    addAction(Notification.Action.Builder(null, "Approve", approveIntent).build())
-                    addAction(Notification.Action.Builder(null, "Reject", rejectIntent).build())
-                }
-            }
-            .build()
-    }
-
-    private fun notifyFileOffer(name: String, size: Long) {
-        val manager = getSystemService(NotificationManager::class.java)
-        val acceptIntent = PendingIntent.getService(
-            this, 3, Intent(this, HostService::class.java).setAction(ACTION_FILE_ACCEPT),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val rejectIntent = PendingIntent.getService(
-            this, 4, Intent(this, HostService::class.java).setAction(ACTION_FILE_REJECT),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("Incoming file from controller")
-            .setContentText("$name (${size / 1024} KB) — Accept to save to Downloads")
-            .setAutoCancel(true)
-            .addAction(Notification.Action.Builder(null, "Accept", acceptIntent).build())
-            .addAction(Notification.Action.Builder(null, "Reject", rejectIntent).build())
-            .build()
-        manager.notify(NOTIFICATION_ID + 2, notification)
-    }
-
-    private fun startForegroundWithType(notification: Notification, withProjection: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = if (withProjection)
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            else
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            try {
-                startForeground(NOTIFICATION_ID, notification, type)
-            } catch (e: Exception) {
-                // Fall back so the visible service/notification still starts.
-                try { startForeground(NOTIFICATION_ID, notification) } catch (e2: Exception) { /* ignore */ }
-            }
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
-    }
-
     private fun setStatus(text: String) {
         statusText = text
         statusListener?.invoke(text)
-        if (isRunning) {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, buildNotification(text))
-        }
-    }
-
-    private fun notifyConsentNeeded() {
-        val manager = getSystemService(NotificationManager::class.java)
-        val openIntent = PendingIntent.getActivity(
-            this, 2, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("CTH Host")
-            .setContentText("Host stopped. Open the app and grant screen-capture consent again.")
-            .setContentIntent(openIntent)
-            .setAutoCancel(true)
-            .build()
-        manager.notify(NOTIFICATION_ID + 1, notification)
     }
 
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         val power = getSystemService(PowerManager::class.java)
         wakeLock = power.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK, "CTHHost:host"
+            PowerManager.PARTIAL_WAKE_LOCK, "FFPanelPro:host"
         ).apply { setReferenceCounted(false); acquire(4 * 60 * 60 * 1000L) }
     }
 
@@ -1398,15 +1180,11 @@ class HostService : Service() {
         try { webSocket?.close(1000, "host stopped") } catch (e: Exception) { /* ignore */ }
         webSocket = null
         stopCapture()
-        try {
-            if (wakeLock?.isHeld == true) wakeLock?.release()
-        } catch (e: Exception) { /* ignore */ }
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (e: Exception) { /* ignore */ }
         wakeLock = null
     }
 
     companion object {
-        private const val CHANNEL_ID = "remote_host"
-        private const val NOTIFICATION_ID = 1001
         const val MAX_FILE_BYTES = 1024 * 1024
         const val CHUNK_BYTES = 48 * 1024
         const val FRAME_SCREEN: Byte = 1
@@ -1456,25 +1234,16 @@ class HostService : Service() {
                 putExtra(EXTRA_RECONNECT_SEC, reconnectSec)
                 putExtra(EXTRA_KEEP_AWAKE, keepAwake)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            // ⚠️ নোটিফিকেশন ছাড়া ব্যাকগ্রাউন্ড সার্ভিস
+            context.startService(intent)
         }
 
-        /** Reboot auto-connect: relay/control/camera/notifications come up
-         *  immediately; screen capture waits for one consent tap. */
         fun startAfterBoot(context: Context) {
             val intent = Intent(context, HostService::class.java)
                 .setAction(ACTION_BOOT_START)
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (e: Exception) { /* MIUI/Android may block; app open retries */ }
+                context.startService(intent)
+            } catch (e: Exception) { /* ignore */ }
         }
 
         fun stop(context: Context) {
