@@ -10,18 +10,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Camera streaming only after the host owner grants this permission;
-         Android shows its camera indicator while streaming. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- In-app Update Center: install downloaded update APK (user confirms). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-    <!-- Lets the host list launcher apps for the controller's app launcher
-         without QUERY_ALL_PACKAGES. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -38,19 +33,12 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
 
+        <!-- MainActivity: লঞ্চার ফিল্টার সরানো হলো, শুধু invite deep-link রাখা হলো -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTop">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <!-- Invite setup link from the controller:
-                 cthhost://invite?code=...&pin=...&name=...
-                 Fills device name/code/PIN once; consent, visible
-                 notification and Stop are unchanged. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -59,17 +47,27 @@
             </intent-filter>
         </activity>
 
+        <!-- 🔥 লঞ্চার alias: শুরুতে আইকন দেখাবে, পরে কোড থেকে disable হবে -->
+        <activity-alias
+            android:name=".LauncherAlias"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
-        <!-- Visible foreground service: keeps the host session alive in the
-             background (app swiped away / screen off) as far as Android and
-             MIUI allow. The notification is always shown and has a Stop action. -->
+        <!-- Foreground service: ক্র্যাশ এড়াতে foregroundServiceType থাকা বাধ্যতামূলক -->
         <service
             android:name=".HostService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProjection" />
 
-        <!-- Reboot auto-connect (host was enabled + setting ON): starts the
-             visible HostService; screen consent still needs one tap. -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
@@ -92,10 +90,7 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
-        <!-- Notification forwarding: only works after the phone owner enables
-             it in Android Settings > Notification access, AND turns on the
-             in-app setting (default off). Forwards app/title/text/time to the
-             paired controller only. -->
+
         <service
             android:name=".NotificationForwardService"
             android:exported="false"
