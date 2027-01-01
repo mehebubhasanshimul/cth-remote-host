@@ -174,12 +174,8 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(t("✅ সেটআপ হয়ে গেছে", "✅ Setup done"))
             .setMessage(t(
-                "ডিভাইসের নাম: $shown
-
-এখন "চালু করুন" চাপুন। স্ক্রিন শেয়ারের অনুমতি চাইলে Allow দিন। চালু থাকলে উপরে নোটিফিকেশন দেখা যাবে, যেকোনো সময় Stop চাপলেই বন্ধ হয়ে যাবে।",
-                "Device name: $shown
-
-Now tap Start and Allow screen sharing when asked. A notification stays visible while it runs; tap Stop anytime to turn it off."))
+                "ডিভাইসের নাম: $shown\n\nএখন চালু করুন চাপুন। স্ক্রিন শেয়ারের অনুমতি চাইলে Allow দিন। চালু থাকলে উপরে নোটিফিকেশন দেখা যাবে, যেকোনো সময় Stop চাপলেই বন্ধ হয়ে যাবে।",
+                "Device name: $shown\n\nNow tap Start and Allow screen sharing when asked. A notification stays visible while it runs; tap Stop anytime to turn it off."))
             .setPositiveButton(t("ঠিক আছে", "OK"), null)
             .show()
         setStatus(t("সেটআপ হয়েছে: $shown — চালু করুন চাপুন।", "Set up: $shown — tap Start."))
