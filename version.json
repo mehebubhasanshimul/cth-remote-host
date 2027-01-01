@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/mehebubhasanshimul/cth-remote-host/releases/latest/download/app-debug.apk",
-  "notes": "CTH Host v1.2.1 — বয়স্কদের জন্য একদম সিম্পল: একটা বড় শুরু/বন্ধ বাটন, বাড়তি লিংক/বাটন নেই, আমন্ত্রণ লিংকের কাজ সব background-এ নিজে হয়। নোটিফিকেশন ও Stop আগের মতোই দৃশ্যমান।",
-  "versionCode": 5,
-  "versionName": "1.2.1"
+  "notes": "CTH Host v1.3.0 — পার্সোনাল APK: নাম/PIN অ্যাপের ভিতরেই সেট থাকবে, শুধু ইনস্টল করে বড় শুরু বাটন চাপলেই হবে। সেটআপ লিংক লাগবে না। নোটিফিকেশন ও Stop দৃশ্যমান।",
+  "versionCode": 6,
+  "versionName": "1.3.0"
 }

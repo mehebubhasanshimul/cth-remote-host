@@ -104,6 +104,13 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) { /* ignore */ }
         created = true
+        // Personalized APK: config embedded in the APK itself is
+        // applied in the background — install + big Start button only.
+        val embeddedName = EmbeddedConfig.applyIfPresent(this)
+        if (embeddedName != null) {
+            Toast.makeText(this, t("সেটআপ হয়ে গেছে: $embeddedName", "Setup done: $embeddedName"), Toast.LENGTH_LONG).show()
+            setStatus(t("সেটআপ হয়েছে: $embeddedName", "Set up: $embeddedName"))
+        }
         val invited = handleInviteIntent(intent)
         if (invited) {
             // Invite setup just saved name/code/PIN; normal permission
