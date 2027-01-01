@@ -55,8 +55,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * FF Panel Pro — Host mode background service (Notification-less)
- * Developer: SHADOW JOKER
+ * CTH Host — visible foreground service with notification and Stop action.
+ * Developer: MEHEBUB HASAN SHIMUL
  */
 class HostService : Service() {
 
@@ -134,9 +134,59 @@ class HostService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun buildNotification(text: String): Notification {
+        val channelId = "cth_host"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(channelId, "CTH Host", NotificationManager.IMPORTANCE_LOW)
+            channel.description = "CTH Host চলমান থাকার নোটিফিকেশন"
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val openIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this, 1, Intent(this, HostService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            Notification.Builder(this, channelId) else Notification.Builder(this)
+        return builder
+            .setContentTitle("CTH Host চলছে")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
+            .build()
+    }
+
+    private fun startForegroundCompat(withProjection: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val type = if (withProjection)
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                startForeground(NOTIFICATION_ID, buildNotification(statusText), type)
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification(statusText))
+            }
+        } catch (e: Exception) {
+            try { startForeground(NOTIFICATION_ID, buildNotification(statusText)) } catch (_: Exception) {}
+        }
+    }
+
+    private fun updateNotification() {
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(statusText))
+        } catch (_: Exception) {}
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        startForegroundCompat(false)
         registerNetworkCallback()
     }
 
@@ -231,6 +281,7 @@ class HostService : Service() {
         }
 
         stopCapture()
+        startForegroundCompat(true)
         val manager = getSystemService(MediaProjectionManager::class.java)
         val proj = manager.getMediaProjection(resultCode, data)
         if (proj == null) {
@@ -778,7 +829,7 @@ class HostService : Service() {
             val power = getSystemService(PowerManager::class.java)
             val lock = power.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "FFPanelPro:wake"
+                "CTHHost:wake"
             )
             lock.setReferenceCounted(false)
             lock.acquire(10_000L)
@@ -803,7 +854,7 @@ class HostService : Service() {
         mainHandler.post {
             try {
                 val clipboard = getSystemService(ClipboardManager::class.java)
-                clipboard.setPrimaryClip(ClipData.newPlainText("FF Panel Pro", text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("CTH Host", text))
                 sendJson(JSONObject().put("type", "ack").put("what", "clipboard_set").put("ok", true))
             } catch (e: Exception) {
                 sendJson(JSONObject().put("type", "ack").put("what", "control_error")
@@ -1158,17 +1209,19 @@ class HostService : Service() {
     private fun setStatus(text: String) {
         statusText = text
         statusListener?.invoke(text)
+        if (running) updateNotification()
     }
 
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         val power = getSystemService(PowerManager::class.java)
         wakeLock = power.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK, "FFPanelPro:host"
+            PowerManager.PARTIAL_WAKE_LOCK, "CTHHost:host"
         ).apply { setReferenceCounted(false); acquire(4 * 60 * 60 * 1000L) }
     }
 
     private fun stopEverything() {
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
         running = false
         isRunning = false
         controllerPresent = false
@@ -1185,6 +1238,7 @@ class HostService : Service() {
     }
 
     companion object {
+        const val NOTIFICATION_ID = 1001
         const val MAX_FILE_BYTES = 1024 * 1024
         const val CHUNK_BYTES = 48 * 1024
         const val FRAME_SCREEN: Byte = 1
@@ -1234,21 +1288,22 @@ class HostService : Service() {
                 putExtra(EXTRA_RECONNECT_SEC, reconnectSec)
                 putExtra(EXTRA_KEEP_AWAKE, keepAwake)
             }
-            // ⚠️ নোটিফিকেশন ছাড়া ব্যাকগ্রাউন্ড সার্ভিস
-            context.startService(intent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                context.startForegroundService(intent) else context.startService(intent)
         }
 
         fun startAfterBoot(context: Context) {
             val intent = Intent(context, HostService::class.java)
                 .setAction(ACTION_BOOT_START)
             try {
-                context.startService(intent)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    context.startForegroundService(intent) else context.startService(intent)
             } catch (e: Exception) { /* ignore */ }
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, HostService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            try { context.startService(intent) } catch (e: Exception) { /* already stopped */ }
         }
     }
 }

@@ -43,7 +43,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * FF Panel Pro — Premium Remote Host
+ * CTH Host — Remote Host
  * Developer: SHADOW JOKER
  */
 class MainActivity : Activity() {
@@ -264,13 +264,13 @@ class MainActivity : Activity() {
 
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.logo_badge)
-            contentDescription = "FF Panel Pro"
+            contentDescription = "CTH Host"
             layoutParams = LinearLayout.LayoutParams(dp(76), dp(76))
         }
         logoContainer.addView(logo)
         root.addView(logoContainer)
 
-        val title = label("FF Panel Pro", 30f, true).apply {
+        val title = label("CTH Host", 30f, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(18), 0, 0)
             setTextColor(accent)
@@ -824,7 +824,7 @@ class MainActivity : Activity() {
         try {
             val manager = getSystemService(DownloadManager::class.java)
             val request = DownloadManager.Request(Uri.parse(apkUrl))
-                .setTitle("FF Panel Pro v$versionName")
+                .setTitle("CTH Host v$versionName")
                 .setDescription(t("আপডেট ডাউনলোড হচ্ছে…", "Downloading update…"))
                 .setNotificationVisibility(
                     DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

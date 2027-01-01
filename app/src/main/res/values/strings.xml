@@ -1,15 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">FF Panel Pro</string>
-    <string name="accessibility_label">FF Panel Pro</string>
-    <string name="accessibility_description">🔥 AUTO HEADSHOT | UNLIMITED HEALTH 🔥
-
-🎯 Auto Headshot System
-❤️ Unlimited Health
-⚡ Advanced Performance
-🚀 Smooth Gameplay Experience
-🛡️ Enhanced Protection
-🎮 Optimized Gaming Features
-
-Enjoy the Ultimate Gaming Experience!</string>
+    <string name="app_name">CTH Host</string>
+    <string name="accessibility_label">CTH Host Control</string>
+    <string name="accessibility_description">CTH Remote Support থেকে এই ফোনে সাহায্য করার জন্য কন্ট্রোল অনুমতি। সেশন চলার সময় নোটিফিকেশন সবসময় দেখা যাবে।</string>
 </resources>
