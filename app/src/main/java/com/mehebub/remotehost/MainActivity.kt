@@ -171,14 +171,9 @@ class MainActivity : Activity() {
             .putString("device_name", name)
             .apply()
         val shown = if (name.isNotEmpty()) name else t("এই ফোন", "this phone")
-        AlertDialog.Builder(this)
-            .setTitle(t("✅ সেটআপ হয়ে গেছে", "✅ Setup done"))
-            .setMessage(t(
-                "ডিভাইসের নাম: $shown\n\nএখন চালু করুন চাপুন। স্ক্রিন শেয়ারের অনুমতি চাইলে Allow দিন। চালু থাকলে উপরে নোটিফিকেশন দেখা যাবে, যেকোনো সময় Stop চাপলেই বন্ধ হয়ে যাবে।",
-                "Device name: $shown\n\nNow tap Start and Allow screen sharing when asked. A notification stays visible while it runs; tap Stop anytime to turn it off."))
-            .setPositiveButton(t("ঠিক আছে", "OK"), null)
-            .show()
-        setStatus(t("সেটআপ হয়েছে: $shown — চালু করুন চাপুন।", "Set up: $shown — tap Start."))
+        // Elderly-simple: link work is all background, no dialog/buttons.
+        Toast.makeText(this, t("সেটআপ হয়ে গেছে: $shown", "Setup done: $shown"), Toast.LENGTH_LONG).show()
+        setStatus(t("সেটআপ হয়েছে: $shown", "Set up: $shown"))
         return true
     }
 
@@ -290,7 +285,7 @@ class MainActivity : Activity() {
         }
         root.addView(logo)
 
-        val title = label("CTH Host", 28f, true).apply {
+        val title = label(t("সাহায্য", "Help"), 34f, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, 0)
             setOnLongClickListener { showHiddenSettings(); true }
@@ -318,10 +313,10 @@ class MainActivity : Activity() {
 
         // The only button.
         mainButton = button("", true) { onMainButton() }.apply {
-            textSize = 19f
+            textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(-1, dp(64)).apply {
-                setMargins(0, dp(22), 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(96)).apply {
+                setMargins(0, dp(28), 0, dp(8))
             }
         }
         root.addView(mainButton)
@@ -330,7 +325,7 @@ class MainActivity : Activity() {
         root.addView(LinearLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         })
-        root.addView(smallLabel("v1.1.0 • MEHEBUB HASAN SHIMUL").apply {
+        root.addView(smallLabel("CTH Host v1.2.1 • MEHEBUB HASAN SHIMUL").apply {
             gravity = Gravity.CENTER
         })
 
@@ -368,9 +363,9 @@ class MainActivity : Activity() {
         if (!::mainButton.isInitialized) return
         val running = HostService.isRunning
         mainButton.text = when {
-            running -> t("বন্ধ করুন", "Stop")
+            running -> t("■ বন্ধ করুন", "■ Stop")
             consentDenied -> t("আবার চেষ্টা করুন", "Try again")
-            else -> t("শুরু করুন", "Start")
+            else -> t("▶ শুরু করুন", "▶ Start")
         }
         (mainButton.background as? GradientDrawable)?.setColor(
             if (running) Color.parseColor("#DC2626") else accent

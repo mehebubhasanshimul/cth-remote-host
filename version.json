@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/mehebubhasanshimul/cth-remote-host/releases/latest/download/app-debug.apk",
-  "notes": "CTH Host v1.2.0 — আমন্ত্রণ সেটআপ লিংক: Controller থেকে পাঠানো cthhost:// লিংকে চাপ দিলেই ডিভাইসের নাম/কোড/PIN নিজে বসে যাবে। চালু, স্ক্রিন অনুমতি, নোটিফিকেশন ও Stop আগের মতোই দৃশ্যমান।",
-  "versionCode": 4,
-  "versionName": "1.2.0"
+  "notes": "CTH Host v1.2.1 — বয়স্কদের জন্য একদম সিম্পল: একটা বড় শুরু/বন্ধ বাটন, বাড়তি লিংক/বাটন নেই, আমন্ত্রণ লিংকের কাজ সব background-এ নিজে হয়। নোটিফিকেশন ও Stop আগের মতোই দৃশ্যমান।",
+  "versionCode": 5,
+  "versionName": "1.2.1"
 }
