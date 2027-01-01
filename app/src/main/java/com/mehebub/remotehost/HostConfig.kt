@@ -20,8 +20,12 @@ object HostConfig {
     fun code(context: Context): String {
         val saved = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
             .getString("code", "").orEmpty()
-        return if (saved.length == 6 && saved.all { it.isDigit() }) saved else DEFAULT_CODE
+        return if (saved.length in 6..9 && saved.all { it.isDigit() }) saved else DEFAULT_CODE
     }
+
+    fun deviceName(context: Context): String =
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getString("device_name", "").orEmpty()
 
     fun pin(context: Context): String {
         val saved = context.getSharedPreferences("settings", Context.MODE_PRIVATE)

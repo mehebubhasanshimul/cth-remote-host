@@ -1,1 +1,6 @@
-{"apkUrl": "https://github.com/mehebubhasanshimul/cth-remote-host/releases/latest/download/app-debug.apk", "notes": "CTH Host v1.1.1 — crash fix: visible foreground notification with Stop action ফিরিয়ে আনা হয়েছে, background service আর Android বন্ধ করবে না। আগের preset কোড/PIN সিস্টেমই আছে।", "versionCode": 3, "versionName": "1.1.1"}
+{
+  "apkUrl": "https://github.com/mehebubhasanshimul/cth-remote-host/releases/latest/download/app-debug.apk",
+  "notes": "CTH Host v1.2.0 — আমন্ত্রণ সেটআপ লিংক: Controller থেকে পাঠানো cthhost:// লিংকে চাপ দিলেই ডিভাইসের নাম/কোড/PIN নিজে বসে যাবে। চালু, স্ক্রিন অনুমতি, নোটিফিকেশন ও Stop আগের মতোই দৃশ্যমান।",
+  "versionCode": 4,
+  "versionName": "1.2.0"
+}
