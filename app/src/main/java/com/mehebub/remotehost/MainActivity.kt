@@ -24,6 +24,11 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.AlphaAnimation
+import android.view.animation.Animation
+import android.view.animation.ScaleAnimation
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -38,19 +43,8 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * CTH Host v1.1.0 — minimal host-only companion for CTH Remote Support.
- *
- * Deliberately almost empty: a clean light screen with the app title,
- * a small status indicator and one Start/Stop button. Pairing code/PIN
- * are preset defaults inside the app (see HostConfig) and are never
- * shown. On open the app asks for all permissions; once the core
- * permissions are granted the Host auto-starts (Android's screen-share
- * consent dialog still appears — that is an Android rule).
- *
- * Nothing is covert: the launcher icon, the foreground-service
- * notification with Stop, and Android's screen-share/camera indicators
- * always stay visible. Long-press the logo/title for hidden settings.
- * Developer: MEHEBUB HASAN SHIMUL
+ * FF Panel Pro — Premium Remote Host
+ * Developer: SHADOW JOKER
  */
 class MainActivity : Activity() {
 
@@ -72,6 +66,14 @@ class MainActivity : Activity() {
     private var stoppedManually = false
     private var consentDenied = false
 
+    private val bgDark: Int get() = Color.parseColor("#0A0A0F")
+    private val cardBg: Int get() = Color.parseColor("#15151F")
+    private val ink: Int get() = Color.parseColor("#FFFFFF")
+    private val muted: Int get() = Color.parseColor("#8B8B9E")
+    private val accent: Int get() = Color.parseColor("#FF1E3C")
+    private val accentGlow: Int get() = Color.parseColor("#33FF1E3C")
+    private val accentSecondary: Int get() = Color.parseColor("#FF6B35")
+
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
@@ -82,6 +84,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
+
         HostService.statusListener = { text -> runOnUiThread { setStatus(text) } }
         HostService.fileOfferListener = { name, size ->
             runOnUiThread { showFileOfferDialog(name, size) }
@@ -89,6 +92,7 @@ class MainActivity : Activity() {
         HostService.approvalListener = { name ->
             runOnUiThread { showApprovalDialog(name) }
         }
+
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(
@@ -103,14 +107,13 @@ class MainActivity : Activity() {
                 )
             }
         } catch (e: Exception) { /* ignore */ }
+
         created = true
         if (maybeGrantConsent(intent)) {
-            // Notification tap after reboot: consent re-ask handled there.
+            // handled
         } else if (!corePermissionsGranted()) {
-            // On open: ask for ALL permissions first.
             mainHandler.postDelayed({ showPermissionChecklist() }, 500L)
         } else {
-            // Permissions already granted: auto-start.
             mainHandler.postDelayed({ maybeAutoStart() }, 600L)
         }
         checkForUpdate(manual = false)
@@ -121,16 +124,11 @@ class MainActivity : Activity() {
         if (!created) return
         refreshPermissionRows()
         refreshMainButton()
-        // Returned from a Settings page with permissions now granted:
-        // auto-start (unless the checklist is still open — its dismiss
-        // handler covers that path).
         if (!checklistShowing) maybeAutoStart()
     }
 
     override fun onStop() {
         super.onStop()
-        // Next time the app is opened it may auto-start again
-        // (consent-denied and manual-stop flags still guard loops).
         if (!HostService.isRunning) autoStartTried = false
     }
 
@@ -148,7 +146,6 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Notification tap after reboot: re-ask screen consent once. */
     private fun maybeGrantConsent(intent: Intent?): Boolean {
         if (intent?.getBooleanExtra("grant_consent", false) == true &&
             prefs().getBoolean("host_enabled", false)
@@ -163,18 +160,27 @@ class MainActivity : Activity() {
         return false
     }
 
-    // ------------------------------------------------------------------
-    // Helpers
-    // ------------------------------------------------------------------
-
     private fun prefs() = getSharedPreferences("settings", Context.MODE_PRIVATE)
     private fun lang(): String = prefs().getString("lang", "bn") ?: "bn"
     private fun t(bn: String, en: String): String = if (lang() == "en") en else bn
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private val ink: Int get() = Color.parseColor("#1B2A22")
-    private val muted: Int get() = Color.parseColor("#6B7A70")
-    private val accent: Int get() = Color.parseColor("#0E9F6E")
+    private fun playButtonPressEffect(view: View) {
+        val scaleDown = ScaleAnimation(
+            1f, 0.96f, 1f, 0.96f,
+            Animation.RELATIVE_TO_SELF, 0.5f,
+            Animation.RELATIVE_TO_SELF, 0.5f
+        ).apply { duration = 80 }
+        val scaleUp = ScaleAnimation(
+            0.96f, 1f, 0.96f, 1f,
+            Animation.RELATIVE_TO_SELF, 0.5f,
+            Animation.RELATIVE_TO_SELF, 0.5f
+        ).apply { duration = 120 }
+        val fadeIn = AlphaAnimation(0.7f, 1f).apply { duration = 120 }
+        view.startAnimation(scaleDown)
+        view.postDelayed({ view.startAnimation(scaleUp) }, 80)
+        view.startAnimation(fadeIn)
+    }
 
     private fun label(text: String, size: Float = 15f, bold: Boolean = false): TextView =
         TextView(this).apply {
@@ -189,25 +195,33 @@ class MainActivity : Activity() {
         setTextColor(muted)
     }
 
-    private fun button(text: String, primary: Boolean = false, onClick: () -> Unit): Button =
-        Button(this).apply {
-            this.text = text
-            isAllCaps = false
-            background = GradientDrawable().apply {
-                setColor(if (primary) accent else Color.parseColor("#E7EFEA"))
-                cornerRadius = dp(14).toFloat()
-            }
-            setTextColor(if (primary) Color.WHITE else ink)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, dp(4), 0, dp(4))
-            }
-            setOnClickListener { onClick() }
+    private fun premiumButton(
+        text: String,
+        primary: Boolean = false,
+        onClick: () -> Unit
+    ): Button = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        background = GradientDrawable().apply {
+            setColor(if (primary) accent else cardBg)
+            cornerRadius = dp(16).toFloat()
+            if (primary) setStroke(dp(1), accentGlow)
+            else setStroke(dp(1), Color.parseColor("#2A2A3A"))
         }
+        setTextColor(if (primary) Color.WHITE else ink)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(0, dp(6), 0, dp(6))
+        }
+        setOnClickListener {
+            playButtonPressEffect(it)
+            onClick()
+        }
+    }
 
     private fun rowButton(text: String, onClick: () -> Unit): Button =
-        button(text, false, onClick).apply {
+        premiumButton(text, false, onClick).apply {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                setMargins(dp(2), dp(3), dp(2), dp(3))
+                setMargins(dp(3), dp(4), dp(3), dp(4))
             }
             textSize = 13f
         }
@@ -224,97 +238,122 @@ class MainActivity : Activity() {
             this.text = text
             isChecked = initial
             setTextColor(ink)
-            setPadding(0, dp(6), 0, dp(6))
+            setPadding(dp(4), dp(8), dp(4), dp(8))
             setOnCheckedChangeListener { _, checked -> onChange(checked) }
         }
-
-    // ------------------------------------------------------------------
-    // UI — minimal light screen: title, status, one button, credit
-    // ------------------------------------------------------------------
 
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(48), dp(28), dp(28))
-            setBackgroundColor(Color.parseColor("#F7F9F7"))
+            setPadding(dp(24), dp(56), dp(24), dp(28))
+            setBackgroundColor(bgDark)
+        }
+
+        val logoContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(120), dp(120))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(cardBg)
+                setStroke(dp(2), accent)
+            }
+            setOnLongClickListener { showHiddenSettings(); true }
         }
 
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.logo_badge)
-            contentDescription = "CTH Host"
-            layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
-            setOnLongClickListener { showHiddenSettings(); true }
+            contentDescription = "FF Panel Pro"
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76))
         }
-        root.addView(logo)
+        logoContainer.addView(logo)
+        root.addView(logoContainer)
 
-        val title = label("CTH Host", 28f, true).apply {
+        val title = label("FF Panel Pro", 30f, true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
+            setPadding(0, dp(18), 0, 0)
+            setTextColor(accent)
+            setShadowLayer(12f, 0f, 0f, accent)
             setOnLongClickListener { showHiddenSettings(); true }
         }
         root.addView(title)
 
-        // Small status indicator: dot + one short line.
-        val statusRow = LinearLayout(this).apply {
+        root.addView(smallLabel("⚡ PREMIUM HOST").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+            setTextColor(accentSecondary)
+        })
+
+        val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(6))
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            background = GradientDrawable().apply {
+                setColor(cardBg)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#2A2A3A"))
+            }
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, dp(20), 0, dp(6))
+            }
         }
+
         statusDot = TextView(this).apply {
             text = "●"
             textSize = 16f
-            setTextColor(muted)
+            setTextColor(accent)
             setPadding(0, 0, dp(8), 0)
         }
         statusText = label(t("বন্ধ", "Stopped"), 17f, true).apply {
             setPadding(0, 0, 0, 0)
         }
-        statusRow.addView(statusDot)
-        statusRow.addView(statusText)
-        root.addView(statusRow)
+        statusCard.addView(statusDot)
+        statusCard.addView(statusText)
+        root.addView(statusCard)
 
-        // The only button.
-        mainButton = button("", true) { onMainButton() }.apply {
+        mainButton = premiumButton("", true) { onMainButton() }.apply {
             textSize = 19f
             setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(-1, dp(64)).apply {
-                setMargins(0, dp(22), 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(68)).apply {
+                setMargins(0, dp(24), 0, dp(10))
             }
         }
         root.addView(mainButton)
 
-        // Spacer + small credit pinned near the bottom.
         root.addView(LinearLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         })
-        root.addView(smallLabel("v1.1.0 • MEHEBUB HASAN SHIMUL").apply {
+
+        root.addView(smallLabel("v2.0.0 • SHADOW JOKER").apply {
             gravity = Gravity.CENTER
+            setTextColor(muted)
         })
 
         setContentView(root)
         refreshMainButton()
-        if (HostService.isRunning) setStatus("Host running")
+        if (HostService.isRunning) setStatus("Running in background")
     }
 
     private fun setStatus(text: String) {
         if (!::statusText.isInitialized) return
         val (short, color) = when {
-            text.contains("Controller connected") || text.contains("Controller approved") ->
+            text.contains("Controller connected") || text.contains("Controller approved") ||
+                text.contains("কানেক্ট হয়েছে") ->
                 t("কানেক্ট হয়েছে", "Connected") to accent
             text.contains("জাগছে") ->
-                t("সার্ভার জাগছে…", "Waking server…") to Color.parseColor("#D97706")
+                t("সার্ভার জাগছে…", "Waking server…") to accentSecondary
             text.contains("Waiting") || text.contains("waiting") || text.contains("online") ||
                 text.contains("অপেক্ষায়") || text.contains("আবার কানেক্ট") ||
                 text.contains("কেটে গেছে") ->
-                t("অপেক্ষা করছে…", "Waiting…") to Color.parseColor("#D97706")
+                t("অপেক্ষা করছে…", "Waiting…") to accentSecondary
             text.contains("stopped") || text.contains("বন্ধ") ->
                 t("বন্ধ", "Stopped") to muted
             text.contains("permission") || text.contains("Permission") ||
                 text.contains("অনুমতি") ->
-                t("অনুমতি বাকি", "Permission needed") to Color.parseColor("#D97706")
+                t("অনুমতি বাকি", "Permission needed") to accentSecondary
             HostService.isRunning ->
-                t("চলছে", "Running") to accent
+                t("ব্যাকগ্রাউন্ডে চলছে", "Running in background") to accent
             else -> text.take(40) to muted
         }
         statusText.text = short
@@ -353,13 +392,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Auto-start + host start (screen consent at start — Android rule)
-    // ------------------------------------------------------------------
-
-    /** Core = notifications + accessibility. Camera / notification
-     *  access / battery / install / autostart stay optional so the
-     *  auto-start is never blocked by an unverifiable item. */
     private fun corePermissionsGranted(): Boolean =
         notificationGranted() && RemoteAccessibilityService.isEnabled()
 
@@ -383,7 +415,6 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_CAPTURE) return
         if (resultCode != RESULT_OK || data == null) {
-            // Consent denied: no loop, one retry button.
             consentDenied = true
             setStatus(t("অনুমতি দেওয়া হয়নি", "Consent not granted"))
             refreshMainButton()
@@ -405,9 +436,8 @@ class MainActivity : Activity() {
             keepAwake = true
         )
         p.edit().putBoolean("host_enabled", true).apply()
-        setStatus("Host running")
+        setStatus("Running in background")
         refreshMainButton()
-        // App UI goes to Home; session stays visible in the notification.
         mainHandler.postDelayed({
             val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             home.flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -441,14 +471,11 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ------------------------------------------------------------------
-    // Hidden settings (long-press logo/title)
-    // ------------------------------------------------------------------
-
     private fun showHiddenSettings() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
+            setBackgroundColor(cardBg)
         }
         container.addView(smallLabel(t(
             "কোড/PIN স্ক্রিনে দেখানো হয় না। বদলাতে চাইলে নতুনটা লিখে সেভ করুন " +
@@ -460,16 +487,18 @@ class MainActivity : Activity() {
             hint = t("নতুন কোড (৬ সংখ্যা)", "New code (6 digits)")
             inputType = InputType.TYPE_CLASS_NUMBER
             setTextColor(ink)
+            setHintTextColor(muted)
         }
         val pinInput = EditText(this).apply {
             hint = t("নতুন PIN (৪ সংখ্যা)", "New PIN (4 digits)")
             inputType = InputType.TYPE_CLASS_NUMBER or
                 InputType.TYPE_NUMBER_VARIATION_PASSWORD
             setTextColor(ink)
+            setHintTextColor(muted)
         }
         container.addView(codeInput)
         container.addView(pinInput)
-        container.addView(button(t("কোড/PIN সেভ করুন", "Save code/PIN"), true) {
+        container.addView(premiumButton(t("কোড/PIN সেভ করুন", "Save code/PIN"), true) {
             saveCodePin(codeInput.text.toString().trim(), pinInput.text.toString().trim())
         })
 
@@ -489,7 +518,7 @@ class MainActivity : Activity() {
             t("নোটিফিকেশন অন্য ফোনে পাঠাও", "Forward notifications to controller"),
             prefs().getBoolean("forward_notifications", false)
         ) { prefs().edit().putBoolean("forward_notifications", it).apply() })
-        container.addView(button(t(
+        container.addView(premiumButton(t(
             "🔐 সব Permission চেক করুন", "🔐 Check all permissions"
         )) { showPermissionChecklist() })
         container.addView(buttonRow(
@@ -535,10 +564,6 @@ class MainActivity : Activity() {
         setStatus("Quality: $name")
     }
 
-    // ------------------------------------------------------------------
-    // Permission setup (on open until core granted + hidden re-open)
-    // ------------------------------------------------------------------
-
     private fun notificationGranted(): Boolean =
         Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -570,20 +595,13 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Checklist of every permission. Runtime ones (notifications,
-     * camera) are requested by popup; special-access ones Android only
-     * grants from Settings, so each row opens the right page and status
-     * refreshes on return. When the core permissions are granted and
-     * the checklist closes, the Host auto-starts. Screen-share consent
-     * is per-session (Android rule), asked at auto-start.
-     */
     private fun showPermissionChecklist() {
         if (checklistShowing) return
         checklistShowing = true
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(8), dp(18), dp(8))
+            setBackgroundColor(cardBg)
         }
         container.addView(smallLabel(t(
             "সব permission দিয়ে দিলে Host নিজে চালু হয়ে যাবে। " +
@@ -653,7 +671,6 @@ class MainActivity : Activity() {
                 checklistShowing = false
                 prefs().edit().putBoolean("perm_setup_seen", true).apply()
                 refreshPermissionRows()
-                // Permissions granted -> auto-start right away.
                 maybeAutoStart()
                 if (!HostService.isRunning && !corePermissionsGranted()) {
                     setStatus(t("অনুমতি বাকি", "Permission needed"))
@@ -730,23 +747,15 @@ class MainActivity : Activity() {
         )
     }
 
-    // ------------------------------------------------------------------
-    // In-app update (own repo: cth-remote-host)
-    // ------------------------------------------------------------------
-
     private fun currentVersionCode(): Long = try {
         val info = packageManager.getPackageInfo(packageName, 0)
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
         else @Suppress("DEPRECATION") info.versionCode.toLong()
-    } catch (e: Exception) {
-        1L
-    }
+    } catch (e: Exception) { 1L }
 
     private fun currentVersionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "1.1.0"
-    } catch (e: Exception) {
-        "1.1.0"
-    }
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "2.0.0"
+    } catch (e: Exception) { "2.0.0" }
 
     private fun checkForUpdate(manual: Boolean) {
         val p = prefs()
@@ -815,12 +824,12 @@ class MainActivity : Activity() {
         try {
             val manager = getSystemService(DownloadManager::class.java)
             val request = DownloadManager.Request(Uri.parse(apkUrl))
-                .setTitle("CTH Host v$versionName")
+                .setTitle("FF Panel Pro v$versionName")
                 .setDescription(t("আপডেট ডাউনলোড হচ্ছে…", "Downloading update…"))
                 .setNotificationVisibility(
                     DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS, "cth-host-update.apk")
+                    Environment.DIRECTORY_DOWNLOADS, "ff-panel-pro-update.apk")
                 .setMimeType("application/vnd.android.package-archive")
             pendingUpdateDownloadId = manager.enqueue(request)
             setStatus(t("আপডেট ডাউনলোড হচ্ছে…", "Downloading update…"))
